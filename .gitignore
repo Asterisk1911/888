@@ -1,0 +1,7 @@
+.buildozer/
+bin/
+*.pyc
+__pycache__/
+mtproto_config.json
+*.key
+*.pem

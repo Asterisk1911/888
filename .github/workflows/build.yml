@@ -1,0 +1,115 @@
+name: Build MTProto APK
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y git zip unzip openjdk-17-jdk python3-pip autoconf libtool pkg-config zlib1g-dev libncurses-dev libtinfo5 cmake libffi-dev libssl-dev build-essential ccache libltdl-dev
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install buildozer==1.5.0 cython==0.29.36
+
+      - name: Cache buildozer global
+        uses: actions/cache@v4
+        with:
+          path: ~/.buildozer
+          key: buildozer-global-${{ hashFiles('buildozer.spec') }}
+
+      - name: Cache buildozer local
+        uses: actions/cache@v4
+        with:
+          path: .buildozer
+          key: buildozer-local-${{ hashFiles('buildozer.spec') }}
+
+      - name: Prepare Android SDK with fresh cmdline-tools
+        run: |
+          export SDK_ROOT=$HOME/.buildozer/android/platform/android-sdk
+          mkdir -p $SDK_ROOT/cmdline-tools
+          cd $SDK_ROOT/cmdline-tools
+          wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -O tools.zip
+          unzip -q tools.zip
+          mv cmdline-tools latest
+          rm tools.zip
+          ls -la $SDK_ROOT/cmdline-tools/latest/bin/
+
+      - name: Accept all SDK licenses
+        run: |
+          export SDK_ROOT=$HOME/.buildozer/android/platform/android-sdk
+          mkdir -p $SDK_ROOT/licenses
+          echo "24333f8a63b6825ea9c5514f83c2829b004d1fee" > $SDK_ROOT/licenses/android-sdk-license
+          echo "84831b9409646a918e30573bab4c9c91346d8abd" > $SDK_ROOT/licenses/android-sdk-preview-license
+          echo "d56f5187479451eabf01fb78af6dfcb131a6481e" >> $SDK_ROOT/licenses/android-sdk-license
+          echo "d975f751698a77b662f1254ddbeed3901e976f5a" > $SDK_ROOT/licenses/intel-android-extra-license
+          echo "33b6a2b64607f11b759f320ef9dff4ae5c47d97a" > $SDK_ROOT/licenses/google-gdk-license
+          yes | $SDK_ROOT/cmdline-tools/latest/bin/sdkmanager --licenses --sdk_root=$SDK_ROOT > /dev/null 2>&1 || true
+
+      - name: Install SDK packages
+        run: |
+          export SDK_ROOT=$HOME/.buildozer/android/platform/android-sdk
+          yes | $SDK_ROOT/cmdline-tools/latest/bin/sdkmanager --sdk_root=$SDK_ROOT "platform-tools" "build-tools;33.0.2" "platforms;android-33" "ndk;25.2.9519653" > /tmp/sdk.log 2>&1 || cat /tmp/sdk.log
+          ls $SDK_ROOT/
+
+      - name: Create legacy tools symlink for buildozer
+        run: |
+          export SDK_ROOT=$HOME/.buildozer/android/platform/android-sdk
+          ln -sf $SDK_ROOT/cmdline-tools/latest $SDK_ROOT/tools
+          ln -sf $SDK_ROOT/ndk/25.2.9519653 $HOME/.buildozer/android/platform/android-ndk-r25b
+          ls -la $SDK_ROOT/
+          ls -la $HOME/.buildozer/android/platform/
+
+      - name: Build APK
+        run: |
+          export ANDROID_HOME=$HOME/.buildozer/android/platform/android-sdk
+          export ANDROID_SDK_ROOT=$ANDROID_HOME
+          export ANDROIDSDK=$ANDROID_HOME
+          export ANDROIDNDK=$HOME/.buildozer/android/platform/android-ndk-r25b
+          export ANDROIDAPI=33
+          export ANDROIDMINAPI=21
+          buildozer -v android debug 2>&1 | tee /tmp/build.log
+
+      - name: Show errors from log
+        if: failure()
+        run: |
+          echo "=== ERRORS ==="
+          grep -iE "error|fatal|failed|traceback|exception" /tmp/build.log | tail -100 || true
+          echo "=== LAST 200 LINES ==="
+          tail -200 /tmp/build.log
+
+      - name: Upload APK
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: MTProtoManager-APK
+          path: bin/*.apk
+
+      - name: Upload full log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-full-log
+          path: /tmp/build.log
